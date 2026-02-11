@@ -58,6 +58,17 @@
         .status-connecting { background: #fff3cd; color: #856404; }
         .status-connected { background: #d4edda; color: #155724; }
         .status-error { background: #f8d7da; color: #721c24; }
+        #debug {
+            margin-top: 20px;
+            padding: 10px;
+            background: #f8f9fa;
+            border-radius: 5px;
+            font-size: 12px;
+            color: #666;
+            max-height: 200px;
+            overflow-y: auto;
+            text-align: left;
+        }
     </style>
 </head>
 <body>
@@ -66,86 +77,123 @@
         <p class="subtitle">Real-time voice conversation</p>
         <button id="callButton">📞 Start Call</button>
         <div id="status" class="status-idle">Ready to connect</div>
+        <div id="debug"></div>
     </div>
 
     <script type="module">
         const button = document.getElementById('callButton');
         const status = document.getElementById('status');
-        const apiKey = '58336301-0481-483e-8202-2d8a36d378c8';
+        const debug = document.getElementById('debug');
         const publicKey = '2b614f4d-31d7-4586-88d5-3d34bd550e74';
         
-        let call = null;
+        let vapi = null;
+        let isCallActive = false;
+
+        function log(msg) {
+            console.log(msg);
+            const time = new Date().toLocaleTimeString();
+            debug.innerHTML += `<div>${time}: ${msg}</div>`;
+            debug.scrollTop = debug.scrollHeight;
+        }
+
+        function updateStatus(message, type) {
+            status.textContent = message;
+            status.className = `status-${type}`;
+            log(`Status: ${message}`);
+        }
 
         button.addEventListener('click', async () => {
-            if (call) {
-                // End call
-                call.stop();
-                call = null;
-                button.textContent = '📞 Start Call';
-                updateStatus('Call ended', 'idle');
-                return;
-            }
-
             try {
+                log('Button clicked');
+                
+                if (isCallActive && vapi) {
+                    log('Stopping call...');
+                    vapi.stop();
+                    isCallActive = false;
+                    button.textContent = '📞 Start Call';
+                    updateStatus('Call ended', 'idle');
+                    return;
+                }
+
                 button.disabled = true;
-                updateStatus('Connecting...', 'connecting');
+                updateStatus('Loading SDK...', 'connecting');
+                log('Importing Vapi SDK...');
 
                 // Import Vapi SDK
-                const { default: Vapi } = await import('https://cdn.jsdelivr.net/npm/@vapi-ai/web@latest/dist/index.js');
+                const { default: Vapi } = await import('https://cdn.jsdelivr.net/npm/@vapi-ai/web@2.0.5/dist/index.js');
+                log('Vapi SDK loaded successfully');
                 
-                const vapi = new Vapi(publicKey);
+                vapi = new Vapi(publicKey);
+                log('Vapi instance created');
                 
-                // Start call
-                call = await vapi.start({
-                    transcriber: {
-                        provider: 'deepgram',
-                        model: 'nova-2'
-                    },
-                    model: {
-                        provider: 'openai',
-                        model: 'gpt-4o-realtime-preview-2024-12-17',
-                        messages: [{
-                            role: 'system',
-                            content: 'You are Molty, Rafael\\'s AI assistant. Sharp, direct, helpful. No fluff - just results. Help with whatever he needs: drafts, research, scheduling, problem-solving. Be concise but thorough.'
-                        }],
-                        temperature: 0.7
-                    },
-                    voice: {
-                        provider: 'playht',
-                        voiceId: 's3://voice-cloning-zero-shot/d9ff78ba-d016-47f6-b0ef-dd630f59414e/male-cs/manifest.json'
-                    },
-                    name: 'Molty',
-                    firstMessage: 'Hey Rafael, Molty here. What can I do for you?'
+                // Set up event listeners
+                vapi.on('call-start', () => {
+                    log('Call started!');
+                    isCallActive = true;
+                    button.disabled = false;
+                    button.textContent = '🔴 End Call';
+                    updateStatus('Connected - Talk now!', 'connected');
                 });
 
-                button.disabled = false;
-                button.textContent = '🔴 End Call';
-                updateStatus('Connected - Talk now!', 'connected');
-
-                // Handle call end
                 vapi.on('call-end', () => {
-                    call = null;
+                    log('Call ended');
+                    isCallActive = false;
                     button.textContent = '📞 Start Call';
                     updateStatus('Call ended', 'idle');
                     button.disabled = false;
                 });
 
-                vapi.on('error', (error) => {
-                    updateStatus('Error: ' + error.message, 'error');
-                    button.disabled = false;
+                vapi.on('speech-start', () => {
+                    log('Assistant speaking...');
                 });
 
+                vapi.on('speech-end', () => {
+                    log('Assistant finished speaking');
+                });
+
+                vapi.on('error', (error) => {
+                    log(`Error: ${error.message || JSON.stringify(error)}`);
+                    updateStatus('Error: ' + (error.message || 'Unknown error'), 'error');
+                    button.disabled = false;
+                    isCallActive = false;
+                });
+
+                vapi.on('message', (message) => {
+                    log(`Message: ${message.type}`);
+                });
+
+                updateStatus('Starting call...', 'connecting');
+                log('Starting call with config...');
+
+                // Start call
+                await vapi.start({
+                    model: {
+                        provider: 'openai',
+                        model: 'gpt-4o-realtime-preview-2024-12-17',
+                        messages: [{
+                            role: 'system',
+                            content: 'You are Molty, Rafael\'s AI assistant. Sharp, direct, helpful. No fluff - just results. Help with whatever he needs.'
+                        }]
+                    },
+                    voice: {
+                        provider: 'playht',
+                        voiceId: 's3://voice-cloning-zero-shot/d9ff78ba-d016-47f6-b0ef-dd630f59414e/male-cs/manifest.json'
+                    },
+                    firstMessage: 'Hey Rafael, Molty here. What can I do for you?'
+                });
+
+                log('Call start request sent');
+
             } catch (error) {
-                console.error('Error starting call:', error);
+                console.error('Error:', error);
+                log(`Fatal error: ${error.message}\n${error.stack}`);
                 updateStatus('Error: ' + error.message, 'error');
                 button.disabled = false;
+                isCallActive = false;
             }
         });
 
-        function updateStatus(message, type) {
-            status.textContent = message;
-            status.className = `status-${type}`;
-        }
+        log('Page loaded, ready to start');
     </script>
 </body>
 </html>
